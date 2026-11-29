@@ -1,25 +1,25 @@
 <?php
 require_once 'config.php';
-if (is_logged_in()) { header('Location: dashboard.php'); exit; }
+if (is_logged_in()) { redirect_by_role($_SESSION['role']); }
 $error = '';
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     $email = trim($_POST['email']);
     $password = $_POST['password'];
-    $role = $_POST['role'];
-    $stmt = mysqli_prepare($conn, "SELECT id, name, email, password, role FROM users WHERE email = ? AND role = ? AND active = 1 LIMIT 1");
-    mysqli_stmt_bind_param($stmt, "ss", $email, $role);
+    $stmt = mysqli_prepare($conn, "SELECT id, name, email, password, role FROM users WHERE email = ? AND active = 1 LIMIT 1");
+    mysqli_stmt_bind_param($stmt, "s", $email);
     mysqli_stmt_execute($stmt);
     mysqli_stmt_bind_result($stmt, $id, $name, $db_email, $hash, $db_role);
     if (mysqli_stmt_fetch($stmt) && password_verify($password, $hash)) {
+        mysqli_stmt_close($stmt);
+        session_regenerate_id(true);
         $_SESSION['user_id'] = $id;
         $_SESSION['name'] = $name;
         $_SESSION['email'] = $db_email;
         $_SESSION['role'] = $db_role;
-        mysqli_stmt_close($stmt);
-        header('Location: dashboard.php');
-        exit;
+        // Le rôle vient de la base : redirection directe vers l'espace de travail
+        redirect_by_role($db_role);
     } else {
-        $error = 'Identifiant, mot de passe ou espace incorrect.';
+        $error = 'E-mail ou mot de passe incorrect.';
     }
     mysqli_stmt_close($stmt);
 }
@@ -39,12 +39,6 @@ include 'includes/header.php';
       <h2>Ravi de vous revoir</h2>
       <p>Connectez-vous pour accéder à votre espace NOVA.</p>
       <?php if ($error != '') { ?><div class="alert"><?php echo e($error); ?></div><?php } ?>
-      <label>Votre espace</label>
-      <div class="role-tabs">
-        <label><input type="radio" name="role" value="admin" checked> Administration</label>
-        <label><input type="radio" name="role" value="enseignant"> Enseignant</label>
-        <label><input type="radio" name="role" value="etudiant"> Étudiant</label>
-      </div>
       <label>Adresse e-mail</label>
       <input type="email" name="email" placeholder="exemple@nova.edu" required>
       <label>Mot de passe</label>

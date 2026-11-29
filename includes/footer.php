@@ -1,5 +1,5 @@
 </main>
 </div>
-<script src="assets/script.js"></script>
+<script src="<?php echo isset($base) ? $base : ''; ?>assets/script.js"></script>
 </body>
 </html>

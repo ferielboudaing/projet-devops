@@ -1,5 +1,5 @@
 <?php
-require_once 'config.php'; require_role(array('admin'));
+$base = '../'; require_once $base.'config.php'; require_role(array('admin'));
 $message = '';
 if (isset($_GET['delete'])) {
     $id = intval($_GET['delete']);
@@ -25,7 +25,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         mysqli_stmt_close($stmt);
     }
 }
-$page_title = 'Utilisateurs'; include 'includes/header.php';
+$page_title = 'Utilisateurs'; include $base.'includes/header.php';
 ?>
 <div class="page-heading"><div><span class="eyebrow">ADMINISTRATION</span><h1>Utilisateurs</h1><p>Ajoutez les enseignants et les étudiants.</p></div></div>
 <?php if ($message != '') { ?><div class="alert success"><?php echo e($message); ?></div><?php } ?>
@@ -40,4 +40,4 @@ $page_title = 'Utilisateurs'; include 'includes/header.php';
 <?php $res = mysqli_query($conn, "SELECT users.id,users.name,users.email,users.role,classes.name AS class_name FROM users LEFT JOIN classes ON users.class_id=classes.id WHERE users.role <> 'admin' ORDER BY name");
 while ($u = mysqli_fetch_assoc($res)) { ?><tr><td><?php echo e($u['name']); ?></td><td><?php echo e($u['email']); ?></td><td><?php echo e($u['role']); ?></td><td><?php echo e(isset($u['class_name']) ? $u['class_name'] : '—'); ?></td><td><a class="delete-link" onclick="return confirm('Supprimer cet utilisateur ?')" href="users.php?delete=<?php echo $u['id']; ?>">Supprimer</a></td></tr><?php } ?>
 </table></div></div>
-<?php include 'includes/footer.php'; ?>
+<?php include $base.'includes/footer.php'; ?>

@@ -1,6 +1,6 @@
 <?php
 require_once 'config.php';
-if (is_logged_in()) { header('Location: dashboard.php'); exit; }
+if (is_logged_in()) { redirect_by_role($_SESSION['role']); }
 $page_title='Accueil'; include 'includes/header.php';
 ?>
 <section class="hero hero-full"><div class="hero-text">

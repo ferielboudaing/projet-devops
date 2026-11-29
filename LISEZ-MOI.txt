@@ -3,15 +3,32 @@ NOVA - Gestion des notes des étudiants
 
 CONTENU
 - index.php : accueil
-- login.php : connexion par rôle (administrateur, enseignant, étudiant)
-- dashboard.php : tableau de bord selon le rôle
-- users.php : ajout/suppression des enseignants et étudiants (admin)
-- classes.php : gestion des classes (admin)
-- subjects.php : gestion des matières (admin)
-- grades.php : saisie des notes (admin/enseignant)
-- results.php : consultation des résultats (étudiant)
-- database.sql : structure MySQL
-- install.php : création du premier administrateur
+- login.php : connexion par e-mail + mot de passe (le rôle est lu dans la base, puis redirection automatique)
+- logout.php, config.php, install.php
+- admin/        : dashboard.php, users.php, classes.php, subjects.php, grades.php
+- enseignant/   : dashboard.php, grades.php
+- etudiant/     : dashboard.php, results.php
+- includes/     : header.php, footer.php, grades_page.php (logique de saisie partagée admin/enseignant)
+- assets/       : style.css, script.js, logo.png
+- database.sql : structure MySQL + données de test
+- donnees_test.sql : les données de test seules (pour une base déjà créée)
+
+COMPTES DE TEST (après import de database.sql) - un mot de passe différent par compte
+- admin@nova.edu             Admin@2026
+- k.benali@nova.edu          Benali@2026
+- s.haddad@nova.edu          Haddad@2026
+- y.mebarki@nova.edu         Mebarki@2026
+- amine.cherif@nova.edu      Cherif@2026
+- lina.boudiaf@nova.edu      Boudiaf@2026
+- rayan.mansouri@nova.edu    Mansouri@2026
+- sara.belkacem@nova.edu     Belkacem@2026
+- nassim.ouali@nova.edu      Ouali@2026
+- imane.hamdi@nova.edu       Hamdi@2026
+- walid.saadi@nova.edu       Saadi@2026
+- meriem.khelifi@nova.edu    Khelifi@2026
+- adel.toumi@nova.edu        Toumi@2026
+(9 étudiants, 3 classes, 6 matières, 80 notes)
+Changez ces mots de passe avant toute utilisation réelle.
 
 INSTALLATION AVEC WAMPSERVER (PHP 5.5.12)
 1. Décompresser le dossier NOVA dans C:\wamp\www\
@@ -21,10 +38,9 @@ INSTALLATION AVEC WAMPSERVER (PHP 5.5.12)
 4. Cliquer sur l'onglet Importer, choisir database.sql, puis Exécuter.
    Si l'import ne crée pas la base, créer d'abord une base nommée nova_db.
 5. Vérifier config.php : utilisateur root et mot de passe vide par défaut sur WAMP.
-6. Ouvrir : http://localhost/NOVA/install.php
-7. Créer le compte administrateur avec votre nom, e-mail et mot de passe.
-8. Se connecter ici : http://localhost/NOVA/login.php
-9. IMPORTANT : supprimer install.php après la création du compte administrateur.
+6. Se connecter ici : http://localhost/NOVA/login.php avec un compte de test ci-dessus.
+   (install.php n'est utile que si vous importez la structure sans les données : il crée alors le premier admin.)
+7. IMPORTANT : supprimer install.php une fois le site configuré.
 
 PREMIÈRE UTILISATION
 1. Connectez-vous comme administrateur.

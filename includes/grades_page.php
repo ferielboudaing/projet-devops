@@ -1,5 +1,6 @@
 <?php
-require_once 'config.php'; require_role(array('admin','enseignant'));
+// Logique partagée de saisie des notes (admin + enseignant).
+// Inclus par admin/grades.php et enseignant/grades.php (config + rôle déjà vérifiés).
 $message=''; $error='';
 $cid=isset($_REQUEST['class_id'])?intval($_REQUEST['class_id']):0;
 $sid=isset($_REQUEST['subject_id'])?intval($_REQUEST['subject_id']):0;
@@ -25,7 +26,7 @@ if ($_SERVER['REQUEST_METHOD']=='POST' && isset($_POST['save_grades'])) {
   if($error=='') $message='Toutes les notes saisies ont été enregistrées.';
  }
 }
-$page_title='Saisie des notes'; include 'includes/header.php';
+$page_title='Saisie des notes'; include $base.'includes/header.php';
 ?>
 <div class="page-heading"><div><span class="eyebrow">ESPACE PÉDAGOGIQUE</span><h1>Saisie des notes</h1><p>Un seul tableau pour tous les étudiants de la classe.</p></div></div>
 <?php if($message){ ?><div class="alert success"><?php echo e($message); ?></div><?php } ?>
@@ -51,4 +52,4 @@ $page_title='Saisie des notes'; include 'includes/header.php';
 <?php } if($n==0){ ?><tr><td colspan="4">Aucun étudiant dans cette classe. Affectez d'abord les étudiants à cette classe.</td></tr><?php } ?></table></div>
 <?php if($n>0){ ?><div class="save-row"><span><?php echo $n; ?> étudiant(s)</span><button class="btn" name="save_grades" value="1">Enregistrer toutes les notes</button></div><?php } ?>
 </form><?php } else { ?><div class="alert">Matière introuvable.</div><?php } } ?>
-<?php include 'includes/footer.php'; ?>
+<?php include $base.'includes/footer.php'; ?>
