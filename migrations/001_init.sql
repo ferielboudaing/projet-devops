@@ -1,0 +1,108 @@
+-- Nova : schéma initial (migration versionnée)
+CREATE TABLE users (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  email VARCHAR(150) NOT NULL UNIQUE,
+  password_hash VARCHAR(100) NOT NULL,
+  nom VARCHAR(80) NOT NULL,
+  prenom VARCHAR(80) NOT NULL,
+  role ENUM('admin','scolarite','responsable','jury','enseignant','etudiant') NOT NULL,
+  etudiant_id INT NULL,
+  actif TINYINT(1) NOT NULL DEFAULT 1,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE filieres (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  code VARCHAR(20) NOT NULL UNIQUE,
+  nom VARCHAR(120) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE semestres (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  filiere_id INT NOT NULL,
+  niveau VARCHAR(10) NOT NULL,
+  numero TINYINT NOT NULL,
+  annee VARCHAR(9) NOT NULL,
+  seuil DECIMAL(4,2) NOT NULL DEFAULT 10,
+  compensation TINYINT(1) NOT NULL DEFAULT 1,
+  rattrapage_mode ENUM('remplace','max') NOT NULL DEFAULT 'remplace',
+  publie TINYINT(1) NOT NULL DEFAULT 0,
+  FOREIGN KEY (filiere_id) REFERENCES filieres(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE ues (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  semestre_id INT NOT NULL,
+  code VARCHAR(20) NOT NULL,
+  nom VARCHAR(120) NOT NULL,
+  coefficient DECIMAL(5,2) NOT NULL,
+  credits SMALLINT NOT NULL,
+  FOREIGN KEY (semestre_id) REFERENCES semestres(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE modules (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  ue_id INT NOT NULL,
+  code VARCHAR(20) NOT NULL UNIQUE,
+  nom VARCHAR(120) NOT NULL,
+  coefficient DECIMAL(5,2) NOT NULL,
+  credits SMALLINT NOT NULL,
+  poids_cc DECIMAL(5,2) NOT NULL DEFAULT 0,
+  poids_td DECIMAL(5,2) NOT NULL DEFAULT 0,
+  poids_tp DECIMAL(5,2) NOT NULL DEFAULT 0,
+  poids_exam DECIMAL(5,2) NOT NULL DEFAULT 60,
+  enseignant_id INT NULL,
+  verrouille TINYINT(1) NOT NULL DEFAULT 0,
+  FOREIGN KEY (ue_id) REFERENCES ues(id) ON DELETE CASCADE,
+  FOREIGN KEY (enseignant_id) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE etudiants (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  matricule VARCHAR(20) NOT NULL UNIQUE,
+  nom VARCHAR(80) NOT NULL,
+  prenom VARCHAR(80) NOT NULL,
+  email VARCHAR(150) NULL,
+  filiere_id INT NOT NULL,
+  niveau VARCHAR(10) NOT NULL,
+  groupe VARCHAR(20) NULL,
+  FOREIGN KEY (filiere_id) REFERENCES filieres(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE notes (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  etudiant_id INT NOT NULL,
+  module_id INT NOT NULL,
+  type ENUM('cc','td','tp','exam','rattrapage') NOT NULL,
+  valeur DECIMAL(4,2) NOT NULL,
+  auteur_id INT NULL,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_note (etudiant_id, module_id, type),
+  FOREIGN KEY (etudiant_id) REFERENCES etudiants(id) ON DELETE CASCADE,
+  FOREIGN KEY (module_id) REFERENCES modules(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE reclamations (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  etudiant_id INT NOT NULL,
+  module_id INT NOT NULL,
+  motif TEXT NOT NULL,
+  statut ENUM('ouverte','en_cours','acceptee','rejetee') NOT NULL DEFAULT 'ouverte',
+  reponse TEXT NULL,
+  traite_par INT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  FOREIGN KEY (etudiant_id) REFERENCES etudiants(id) ON DELETE CASCADE,
+  FOREIGN KEY (module_id) REFERENCES modules(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE historique (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  user_id INT NULL,
+  action VARCHAR(50) NOT NULL,
+  entite VARCHAR(50) NOT NULL,
+  entite_id INT NULL,
+  details TEXT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_hist_date (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
