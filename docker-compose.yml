@@ -1,0 +1,50 @@
+# Démarrage complet en une commande :  cp .env.example .env  (à remplir)  puis  docker compose up -d --build
+services:
+  db:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${DB_NAME:-nova}
+      MYSQL_USER: ${DB_USER:-nova}
+      MYSQL_PASSWORD: "${DB_PASSWORD:?DB_PASSWORD manquant : copiez .env.example en .env}"
+      MYSQL_ROOT_PASSWORD: "${DB_ROOT_PASSWORD:?DB_ROOT_PASSWORD manquant : copiez .env.example en .env}"
+    volumes:
+      - db_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  app:
+    image: ${NOVA_IMAGE:-nova-app:local}
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      DB_HOST: db
+      DB_NAME: ${DB_NAME:-nova}
+      DB_USER: ${DB_USER:-nova}
+      DB_PASSWORD: ${DB_PASSWORD}
+      JWT_SECRET: "${JWT_SECRET:?JWT_SECRET manquant : copiez .env.example en .env}"
+      AUTO_SEED: ${AUTO_SEED:-false}
+      SEED_PASSWORD: ${SEED_PASSWORD:-}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+
+  # Supervision (optionnelle) :  docker compose --profile monitoring up -d   -> http://localhost:9090
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    profiles: ["monitoring"]
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+    depends_on: [app]
+
+volumes:
+  db_data:
