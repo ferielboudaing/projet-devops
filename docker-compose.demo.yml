@@ -1,0 +1,38 @@
+
+services:
+  db:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: nova
+      MYSQL_USER: nova
+      MYSQL_PASSWORD: nova-demo-pass
+      MYSQL_ROOT_PASSWORD: nova-demo-root
+    volumes:
+      - nova_demo_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -pnova-demo-root --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  app:
+    image: VOTRE_USER/nova:v1.0
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      DB_HOST: db
+      DB_NAME: nova
+      DB_USER: nova
+      DB_PASSWORD: nova-demo-pass
+      JWT_SECRET: cle-de-demonstration-nova-2026-non-secrete
+      AUTO_SEED: "true"
+      SEED_PASSWORD: Demo2026nova
+
+volumes:
+  nova_demo_data:
