@@ -1,6 +1,4 @@
 name: Déploiement
-# Déploiement automatique après une CI réussie sur main.
-# Retour arrière : Actions > Déploiement > Run workflow > saisir le tag (SHA) d'une version précédente.
 on:
   workflow_run:
     workflows: [CI]
@@ -17,18 +15,25 @@ permissions:
   packages: write
 
 jobs:
-  publier-et-deployer:
+  publier:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
-    env:
-      TAG: ${{ inputs.tag || github.event.workflow_run.head_sha }}
+    outputs:
+      image: ${{ steps.vars.outputs.image }}
+      tag: ${{ steps.vars.outputs.tag }}
     steps:
+      - name: Calculer le nom et le tag de l'image
+        id: vars
+        env:
+          TAG_SAISI: ${{ inputs.tag }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG_SAISI:-$SHA}" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         if: github.event_name != 'workflow_dispatch'
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
-      - name: Nom d'image en minuscules
-        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -40,21 +45,28 @@ jobs:
         with:
           context: .
           push: true
-          tags: ${{ env.IMAGE }}:${{ env.TAG }},${{ env.IMAGE }}:latest
-      - name: Déployer sur le serveur
-        uses: appleboy/ssh-action@v1.2.0
-        with:
-          host: ${{ secrets.DEPLOY_HOST }}
-          username: ${{ secrets.DEPLOY_USER }}
-          key: ${{ secrets.DEPLOY_SSH_KEY }}
-          script: |
-            set -e
-            cd /opt/nova
-            echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-            [ -f .current_tag ] && cp .current_tag .previous_tag || true
-            export NOVA_IMAGE="${{ env.IMAGE }}:${{ env.TAG }}"
-            docker compose pull app
-            docker compose up -d app
-            echo "${{ env.TAG }}" > .current_tag
-            sleep 10
-            curl -fsS http://localhost:${APP_PORT:-3000}/api/health
+          tags: |
+            ${{ steps.vars.outputs.image }}:${{ steps.vars.outputs.tag }}
+            ${{ steps.vars.outputs.image }}:latest
+
+  deployer:
+    needs: publier
+    runs-on: self-hosted
+    steps:
+      - name: Déployer avec Docker Compose
+        env:
+          IMAGE: ${{ needs.publier.outputs.image }}
+          TAG: ${{ needs.publier.outputs.tag }}
+          GH_USER: ${{ github.actor }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          cd /opt/nova
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GH_USER" --password-stdin
+          [ -f .current_tag ] && cp .current_tag .previous_tag || true
+          export NOVA_IMAGE="$IMAGE:$TAG"
+          docker compose pull app
+          docker compose up -d app
+          echo "$TAG" > .current_tag
+          sleep 10
+          curl -fsS http://localhost:3000/api/health
