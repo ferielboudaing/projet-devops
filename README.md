@@ -156,3 +156,4 @@ Les informations de connexion sont configurées dans les GitHub Secrets :
 - `DEPLOY_SSH_KEY`
 
 Le workflow CD utilise ces informations pour déployer automatiquement l'application sur le serveur après validation de la CI.
+Test de pull request par Maria
