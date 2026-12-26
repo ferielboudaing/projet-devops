@@ -35,7 +35,7 @@ cd projet-devops
 ### 2. Lancer l'application
 
 ```bash
-docker compose -f docker-compose.demo.yml up -d
+docker-compose -f docker-compose.demo.yml up -d
 ```
 
 ### 3. Accéder à l'application
