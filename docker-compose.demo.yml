@@ -17,7 +17,8 @@ services:
       retries: 30
 
   app:
-    image: ferielbda/nova:v1.0
+    image: nova-app:demo
+    build: .
     restart: unless-stopped
     depends_on:
       db:
@@ -32,6 +33,7 @@ services:
       DB_PASSWORD: nova-demo-pass
       JWT_SECRET: cle-de-demonstration-nova-2026-non-secrete
       AUTO_SEED: "true"
+      SEED_COMPLET: "true"
       SEED_PASSWORD: Demo2026nova
 
 volumes:
