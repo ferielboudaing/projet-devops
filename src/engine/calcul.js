@@ -7,6 +7,9 @@
  *    Une composante dont le poids est 0 n'est pas utilisée.
  *  - Rattrapage : remplace la note d'examen ('remplace') ou la meilleure des deux ('max').
  *  - Moyenne d'UE = moyenne des modules pondérée par leurs coefficients.
+ *  - Coefficient et crédits d'une UE = somme de ceux de ses modules.
+ *  - Rattrapage : convocation si module < seuil ET UE non acquise (ni directement, ni par compensation),
+ *    d'après les seules notes de la session normale.
  *  - Moyenne de semestre = moyenne des UE pondérée par leurs coefficients.
  *  - Chaque niveau est arrondi à 2 décimales ; la validation se fait sur la valeur arrondie.
  *  - UE acquise si moyenne >= seuil, ou par compensation si la moyenne du semestre >= seuil.
@@ -44,6 +47,19 @@ function moyenneModule(notes, poids, rattrapageMode = 'remplace') {
   return { moyenne: arrondi(somme / total), complet: true, manquantes: [] };
 }
 
+/** Contrôle continu calculé : (TD + TP) / 2, ou la seule des deux notes que le module prévoit. */
+function controleContinu(notes, poids) {
+  const prevues = ['td', 'tp'].filter((c) => Number(poids[`poids_${c}`]) > 0);
+  if (!prevues.length || prevues.some((c) => notes[c] == null)) return null;
+  return arrondi(prevues.reduce((s, c) => s + Number(notes[c]), 0) / prevues.length);
+}
+
+/** Session de la note d'examen retenue : « N » (normale), « R » (rattrapage), null si aucune note. */
+function sessionExamen({ exam, rattrapage }, mode = 'remplace') {
+  if (rattrapage != null && (mode !== 'max' || exam == null || rattrapage > exam)) return 'R';
+  return exam != null ? 'N' : null;
+}
+
 function moyennePonderee(items) {
   const total = items.reduce((s, i) => s + i.poids, 0);
   if (total <= 0) return null;
@@ -58,6 +74,7 @@ function moyennePonderee(items) {
 function calculerSemestre(params, ues, notesParModule) {
   const { seuil, compensation, rattrapage_mode } = { ...DEFAUTS, ...params };
   const seuilN = Number(seuil);
+  notesParModule = retirerRattrapagesInutiles(params, ues, notesParModule);
 
   const uesRes = ues.map((ue) => {
     const modules = ue.modules.map((m) => {
@@ -69,6 +86,8 @@ function calculerSemestre(params, ues, notesParModule) {
         coefficient: Number(m.coefficient),
         credits: Number(m.credits),
         ...r,
+        cc: controleContinu(notesParModule[m.id] || {}, m),
+        session: sessionExamen(notesParModule[m.id] || {}, rattrapage_mode),
         valide: r.complet && r.moyenne >= seuilN,
       };
     });
@@ -80,8 +99,8 @@ function calculerSemestre(params, ues, notesParModule) {
       id: ue.id,
       code: ue.code,
       nom: ue.nom,
-      coefficient: Number(ue.coefficient),
-      credits: Number(ue.credits),
+      coefficient: modules.reduce((t, m) => t + m.coefficient, 0),
+      credits: modules.reduce((t, m) => t + m.credits, 0),
       modules,
       complet,
       moyenne,
@@ -118,16 +137,40 @@ function calculerSemestre(params, ues, notesParModule) {
   return { ues: uesRes, moyenne, complet, decision, creditsAcquis, creditsTotal };
 }
 
-/** Moyenne annuelle pondérée par les crédits des semestres. */
-function calculerAnnee(resultatsSemestres, seuil = 10) {
-  if (resultatsSemestres.length === 0 || resultatsSemestres.some((s) => !s.complet)) {
-    return { moyenne: null, decision: 'incomplet' };
+/** Une note de rattrapage devenue sans objet (module acquis après correction) n'est pas prise en compte. */
+function retirerRattrapagesInutiles(params, ues, notes) {
+  if (!Object.values(notes).some((n) => n.rattrapage != null)) return notes;
+  const convoques = new Set(modulesRattrapage(params, ues, notes));
+  const poids = new Map(ues.flatMap((u) => u.modules).map((m) => [String(m.id), m]));
+  return Object.fromEntries(Object.entries(notes).map(([id, n]) => {
+    const sessionNormale = poids.get(id) && moyenneModule({ ...n, rattrapage: null }, poids.get(id));
+    return [id, sessionNormale?.complet && !convoques.has(Number(id)) ? { ...n, rattrapage: null } : n];
+  }));
+}
+
+/** Notes de la session normale uniquement. */
+const sansRattrapage = (notes) => Object.fromEntries(Object.entries(notes).map(([id, n]) => [id, { ...n, rattrapage: null }]));
+
+/** Identifiants des modules où l'étudiant est convoqué au rattrapage (calcul sur la session normale). */
+function modulesRattrapage(params, ues, notesParModule) {
+  return calculerSemestre(params, ues, sansRattrapage(notesParModule))
+    .ues.filter((u) => u.acquise === 'non' || u.acquise === null)
+    .flatMap((u) => u.modules.filter((m) => m.complet && !m.valide).map((m) => m.id));
+}
+
+/**
+ * Résultat annuel : il faut les DEUX semestres complets. Année admise si les deux sont validés,
+ * ou par compensation annuelle (moyenne >= seuil) lorsque la compensation est activée.
+ */
+function calculerAnnee(semestres, seuil = 10, compensation = true) {
+  if (semestres.length !== 2 || semestres.some((s) => !s.complet)) {
+    return { moyenne: null, decision: 'incomplet', creditsAcquis: null };
   }
-  const moyenne = moyennePonderee(
-    resultatsSemestres.map((s) => ({ valeur: s.moyenne, poids: s.creditsTotal || 1 }))
-  );
-  const tousValides = resultatsSemestres.every((s) => s.decision === 'valide');
-  return { moyenne, decision: tousValides || moyenne >= Number(seuil) ? 'admis' : 'ajourne' };
+  const moyenne = arrondi((semestres[0].moyenne + semestres[1].moyenne) / 2);
+  const tousValides = semestres.every((s) => s.decision === 'valide');
+  const admis = tousValides || (compensation && moyenne >= Number(seuil));
+  const creditsAcquis = semestres.reduce((t, s) => t + (admis ? s.creditsTotal : s.creditsAcquis), 0);
+  return { moyenne, decision: admis ? 'admis' : 'ajourne', creditsAcquis, parCompensation: admis && !tousValides };
 }
 
 /** Statistiques sur une liste de moyennes (les null sont ignorées). */
@@ -150,4 +193,4 @@ function statistiques(moyennes, seuil = 10) {
   };
 }
 
-module.exports = { arrondi, moyenneModule, calculerSemestre, calculerAnnee, statistiques, COMPOSANTES };
+module.exports = { arrondi, moyenneModule, calculerSemestre, calculerAnnee, modulesRattrapage, sansRattrapage, statistiques, COMPOSANTES };

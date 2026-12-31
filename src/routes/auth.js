@@ -10,6 +10,8 @@ const { HttpError, bad } = require('../errors');
 const { loginEchecs } = require('../metrics');
 const { audit } = require('../services/audit');
 const logger = require('../logger');
+const { check } = require('../validate');
+const { droitsDe } = require('../permissions');
 
 const router = express.Router();
 const FAUX_HASH = bcrypt.hashSync('nova-faux-mot-de-passe', 10); // évite de révéler si l'email existe (timing)
@@ -35,7 +37,7 @@ router.post('/auth/login', limiter, async (req, res) => {
   await audit({ id: u.id }, 'connexion', 'user', u.id);
   res.json({
     token,
-    user: { id: u.id, email: u.email, nom: u.nom, prenom: u.prenom, role: u.role, etudiantId: u.etudiant_id },
+    user: { id: u.id, email: u.email, nom: u.nom, prenom: u.prenom, role: u.role, etudiantId: u.etudiant_id, droits: droitsDe(u.role) },
   });
 });
 
@@ -43,7 +45,7 @@ router.get('/auth/me', auth, (req, res) => res.json(req.user));
 
 router.post('/auth/password', auth, async (req, res) => {
   const { ancien, nouveau } = req.body || {};
-  if (typeof nouveau !== 'string' || nouveau.length < 8) throw bad('Le nouveau mot de passe doit contenir au moins 8 caractères');
+  check('nouveau mot de passe', 'password', nouveau);
   const [u] = await query('SELECT password_hash FROM users WHERE id = ?', [req.user.id]);
   if (!(await bcrypt.compare(String(ancien || ''), u.password_hash))) throw bad('Ancien mot de passe incorrect');
   await query('UPDATE users SET password_hash = ? WHERE id = ?', [await bcrypt.hash(nouveau, 10), req.user.id]);

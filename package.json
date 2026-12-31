@@ -4,7 +4,9 @@
   "description": "Nova - Gestion des notes des étudiants (LMD) selon la culture DevOps",
   "main": "src/server.js",
   "license": "MIT",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
@@ -17,6 +19,7 @@
   "dependencies": {
     "bcryptjs": "^2.4.3",
     "csv-parse": "^5.6.0",
+    "exceljs": "^4.4.0",
     "express": "^5.1.0",
     "express-rate-limit": "^7.5.0",
     "helmet": "^8.0.0",

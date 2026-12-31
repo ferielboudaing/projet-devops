@@ -38,11 +38,11 @@ async function notesParEtudiant(semestreId, etudiantId = null) {
 }
 
 /** Résultats de tous les étudiants d'un semestre + statistiques globales et par module. */
-async function resultatsSemestre(id) {
+async function resultatsSemestre(id, { groupe } = {}) {
   const { sem, ues, modules } = await chargerSemestre(id);
   const etudiants = await query(
-    'SELECT id, matricule, nom, prenom, groupe FROM etudiants WHERE filiere_id = ? AND niveau = ? ORDER BY nom, prenom',
-    [sem.filiere_id, sem.niveau]
+    'SELECT id, matricule, nom, prenom, groupe FROM etudiants WHERE filiere_id = ? AND niveau = ? AND (? IS NULL OR groupe = ?) ORDER BY nom, prenom',
+    [sem.filiere_id, sem.niveau, groupe || null, groupe || null]
   );
   const notes = await notesParEtudiant(id);
   const lignes = etudiants.map((e) => ({ etudiant: e, ...engine.calculerSemestre(sem, ues, notes[e.id] || {}) }));
@@ -73,10 +73,44 @@ async function resultatsSemestre(id) {
     };
   });
   const structure = ues.map((u) => ({
-    id: u.id, code: u.code, nom: u.nom, coefficient: u.coefficient, credits: u.credits,
+    id: u.id, code: u.code, nom: u.nom,
     modules: u.modules.map((m) => ({ id: m.id, code: m.code, nom: m.nom, coefficient: m.coefficient, credits: m.credits })),
   }));
   return { semestre: sem, ues: structure, lignes, stats, statsModules };
+}
+
+/**
+ * Étudiants admis par la moyenne ANNUELLE de la session normale : ils n'ont aucun rattrapage à passer.
+ * Tant que l'autre semestre est incomplet, personne n'est dispensé à ce titre.
+ */
+async function dispensesParAnnee(sem) {
+  const ids = await query('SELECT id FROM semestres WHERE filiere_id = ? AND niveau = ? AND annee = ?', [sem.filiere_id, sem.niveau, sem.annee]);
+  if (ids.length !== 2 || !sem.compensation) return new Set();
+  const semestres = [];
+  for (const { id } of ids) semestres.push({ ...(await chargerSemestre(id)), notes: await notesParEtudiant(id) });
+  const etudiants = Object.keys(semestres[0].notes);
+  return new Set(etudiants.filter((e) => {
+    const calculs = semestres.map((s) => engine.calculerSemestre(s.sem, s.ues, engine.sansRattrapage(s.notes[e] || {})));
+    return engine.calculerAnnee(calculs, sem.seuil).decision === 'admis';
+  }).map(Number));
+}
+
+/** Moyennes annuelles d'une filière et d'un niveau : les deux semestres de l'année du semestre donné. */
+async function resultatsAnnee(semestreId, { groupe } = {}) {
+  const { sem } = await chargerSemestre(semestreId);
+  const ids = await query('SELECT id FROM semestres WHERE filiere_id = ? AND niveau = ? AND annee = ? ORDER BY numero',
+    [sem.filiere_id, sem.niveau, sem.annee]);
+  const semestres = [];
+  for (const { id } of ids) semestres.push(await resultatsSemestre(id, { groupe }));
+  const lignes = (semestres[0]?.lignes || []).map(({ etudiant }) => {
+    const parSemestre = semestres.map((r) => r.lignes.find((l) => l.etudiant.id === etudiant.id));
+    return {
+      etudiant,
+      moyennes: parSemestre.map((l) => l.moyenne),
+      ...engine.calculerAnnee(parSemestre, semestres[0].semestre.seuil, Boolean(semestres[0].semestre.compensation)),
+    };
+  });
+  return { semestres: semestres.map((r) => r.semestre.numero), annee: sem.annee, niveau: sem.niveau, seuil: sem.seuil, lignes };
 }
 
 /** Relevé complet d'un étudiant (tous ses semestres, avec moyenne annuelle). */
@@ -102,6 +136,7 @@ async function releveEtudiant(etudiantId, { seulementPublie = false } = {}) {
     for (const u of calc.ues) for (const m of u.modules) m.notes = notes[m.id] || {};
     semestres.push({
       semestre: { id: sem.id, niveau: sem.niveau, numero: sem.numero, annee: sem.annee, seuil: sem.seuil, publie: sem.publie },
+      compensation: sem.compensation,
       ...calc,
     });
   }
@@ -109,9 +144,9 @@ async function releveEtudiant(etudiantId, { seulementPublie = false } = {}) {
   for (const s of semestres) (parAnnee[`${s.semestre.annee}|${s.semestre.niveau}`] ||= []).push(s);
   const annees = Object.entries(parAnnee).map(([k, list]) => {
     const [annee, niveau] = k.split('|');
-    return { annee, niveau, ...engine.calculerAnnee(list, list[0].semestre.seuil) };
+    return { annee, niveau, ...engine.calculerAnnee(list, list[0].semestre.seuil, Boolean(list[0].compensation)) };
   });
   return { etudiant: etu, semestres, annees };
 }
 
-module.exports = { chargerSemestre, notesParEtudiant, resultatsSemestre, releveEtudiant };
+module.exports = { chargerSemestre, notesParEtudiant, resultatsSemestre, resultatsAnnee, releveEtudiant, dispensesParAnnee };

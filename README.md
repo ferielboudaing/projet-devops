@@ -16,7 +16,26 @@ Application web de gestion des notes selon le système **LMD** (Université de B
 | Espace étudiant | Notes publiées, moyennes, crédits et historique |
 | Réclamations | Dépôt, suivi et réponse motivée |
 | Statistiques | Moyennes, médiane, distribution et taux de validation |
-| Rôles | Admin, scolarité, responsable de filière, jury, enseignant et étudiant |
+| Rôles | Admin, scolarité, responsable de filière, enseignant et étudiant |
+
+## Rôles et droits (définis dans `src/permissions.js`)
+
+| Rôle | Peut faire |
+|---|---|
+| Administrateur | Comptes (étudiants : consultation et nouveau mot de passe), filières, niveaux et semestres, affectation des responsables et enseignants, listes d'étudiants (PDF), journal |
+| Scolarité | Étudiants et leurs comptes (ajout, modification, suppression, import), verrouillage / déverrouillage, relevés |
+| Responsable de filière | UE et modules des niveaux qui lui sont attribués (un responsable par niveau), validation et publication des notes, résultats, relevés et statistiques |
+| Enseignant | Saisie TD/TP/CC/examen et rattrapage (grille ou Excel), statistiques, réclamations de ses modules |
+| Étudiant | Ses notes publiées, son relevé PDF, ses réclamations |
+
+Cycle d'un module : **saisie → validation (responsable) → publication du semestre (responsable)**. La publication est possible même si des notes manquent (affichées « — »). La scolarité verrouille ou déverrouille (motif obligatoire, la validation est alors annulée).
+
+## Règles de calcul (à confirmer avec les textes du département)
+
+- CC = (TD + TP) / 2, ou TD seul, ou TP seul (calculé, jamais saisi). Module = CC × poids CC + examen × poids examen (total 100 %). UE = moyenne des modules par coefficient ; coefficient et crédits de l'UE = somme de ceux des modules.
+- Semestre = moyenne des UE par coefficient. Compensation entre UE ; année = moyenne des deux semestres (60 crédits si admis).
+- Rattrapage : module < seuil et UE non acquise, sauf si le semestre ou l'année (moyenne des deux semestres) compense.
+- Jeu d'essai étendu (`SEED_COMPLET=true`, actif dans la démo) : voir `DEMO_COMPTES.md`.
 
 ## Installation et lancement
 
@@ -35,7 +54,7 @@ cd projet-devops
 ### 2. Lancer l'application
 
 ```bash
-docker-compose -f docker-compose.demo.yml up -d
+docker compose -f docker-compose.demo.yml up -d --build
 ```
 
 ### 3. Accéder à l'application
@@ -54,8 +73,8 @@ Mot de passe identique pour tous les comptes : **Demo2026nova**
 |---|---|
 | admin@nova.test | Administrateur |
 | scolarite@nova.test | Scolarité |
-| responsable@nova.test | Responsable de filière |
-| jury@nova.test | Jury |
+| responsable@nova.test | Responsable de filière (INFO) |
+| responsable.math@nova.test | Responsable de filière (MATH) |
 | prof.algo@nova.test | Enseignant |
 | etudiant1@nova.test | Étudiant |
 
@@ -127,7 +146,7 @@ Navigateur (SPA JS natif)
 
 - **Git :** gestion du code avec des branches `feature/*`, des pull requests, des issues et un historique des commits.
 - **CI (Intégration continue) :** workflow GitHub Actions exécutant automatiquement le lint, les tests, l'audit des dépendances et la construction de l'image Docker.
-- **CD (Déploiement continu) :** après une CI réussie sur `main`, publication de l'image Docker sur GHCR, déploiement sur le serveur via SSH et vérification de l'API `/api/health`.
+- **CD (Déploiement continu) :** après une CI réussie sur `main`, publication de l'image Docker sur GHCR, déploiement sur un runner auto-hébergé et vérification de l'API `/api/health`.
 - **Docker :** application conteneurisée avec une image multi-étapes, un utilisateur non-root et un contrôle de santé (`HEALTHCHECK`).
 - **Docker Compose :** orchestration des services et attente de la disponibilité de MySQL.
 - **Migrations :** gestion de l'évolution de la base de données avec des fichiers SQL versionnés.
@@ -149,11 +168,4 @@ Les données générées automatiquement sont entièrement fictives. Aucune vér
 
 Le déploiement en production nécessite un serveur disposant de Docker et Docker Compose.
 
-Les informations de connexion sont configurées dans les GitHub Secrets :
-
-- `DEPLOY_HOST`
-- `DEPLOY_USER`
-- `DEPLOY_SSH_KEY`
-
-Le workflow CD utilise ces informations pour déployer automatiquement l'application sur le serveur après validation de la CI.
-Test de pull request par Maria
+Le serveur exécute un runner GitHub Actions auto-hébergé ; le projet est placé dans `/opt/nova` avec son fichier `.env`.
