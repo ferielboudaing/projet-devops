@@ -40,7 +40,9 @@ router.post('/reclamations', can('reclamations.deposer'), async (req, res) => {
   if (motif.length < 10) throw bad('Expliquez votre demande en 10 caractères minimum');
   const [m] = await query(
     `SELECT m.reclamations_ouvertes FROM modules m JOIN ues u ON u.id = m.ue_id JOIN semestres s ON s.id = u.semestre_id
-     JOIN etudiants e ON e.filiere_id = s.filiere_id AND e.id = ? WHERE m.id = ? AND s.publie = 1`,
+     JOIN etudiants e ON e.filiere_id = s.filiere_id AND e.id = ?
+       AND (e.niveau = s.niveau OR EXISTS (SELECT 1 FROM notes n WHERE n.etudiant_id = e.id AND n.module_id = m.id))
+     WHERE m.id = ? AND s.publie = 1`,
     [req.user.etudiantId, module_id]);
   if (!m) throw new HttpError(409, 'Vous ne pouvez réclamer que sur un de vos modules dont les résultats sont publiés');
   if (!m.reclamations_ouvertes) throw new HttpError(409, 'Les réclamations sont fermées pour ce module');
