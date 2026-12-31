@@ -1,12 +1,12 @@
 'use strict';
 const express = require('express');
 const { query } = require('../db');
-const { requireRole } = require('../middleware/auth');
+const { can } = require('../middleware/auth');
 
 const router = express.Router();
 
 /** Journal des actions sensibles (saisies de notes, verrouillages, publications, etc.). */
-router.get('/historique', requireRole('admin', 'scolarite'), async (req, res) => {
+router.get('/historique', can('journal.voir'), async (req, res) => {
   const limit = Math.min(Number(req.query.limit) || 200, 1000);
   res.json(await query(
     `SELECT h.id, h.action, h.entite, h.entite_id, h.details, h.created_at,

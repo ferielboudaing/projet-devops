@@ -22,6 +22,7 @@ async function migrerAvecReprise() {
 (async () => {
   await migrerAvecReprise();
   if (process.env.AUTO_SEED === 'true') await require('./seed').seed();
+  if (process.env.SEED_COMPLET === 'true') await require('./seed-demo').seedComplet();
   const server = createApp().listen(config.port, () => logger.info('Nova démarré', { port: config.port }));
   const arret = () => {
     logger.info('arrêt en cours');

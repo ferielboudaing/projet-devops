@@ -1,145 +1,146 @@
 'use strict';
 const express = require('express');
+const ExcelJS = require('exceljs');
 const { query, withTx } = require('../db');
-const { requireRole, ROLES } = require('../middleware/auth');
-const { bad, forbidden, notFound } = require('../errors');
+const { can } = require('../middleware/auth');
+const { HttpError, bad } = require('../errors');
 const { audit } = require('../services/audit');
-const { lireCsv } = require('../services/csv');
+const { lireTableau } = require('../services/csv');
+const { chargerModule } = require('../services/perimetre');
+const { chargerSemestre, notesParEtudiant, dispensesParAnnee } = require('../services/resultats');
+const engine = require('../engine/calcul');
 const { notesEnregistrees } = require('../metrics');
 
 const router = express.Router();
-const TYPES = ['cc', 'td', 'tp', 'exam', 'rattrapage'];
-const SAISIE = ['admin', 'scolarite', 'enseignant'];
 
 /**
- * Valide puis enregistre une liste de notes [{ etudiant_id, module_id, type, valeur, ligne? }].
- * valeur vide/null = suppression. Retourne { enregistrees, erreurs } ; dryRun = contrôle sans écrire.
+ * Grille d'un module : étudiants (filtrables par groupe), notes, moyenne et convocation au rattrapage.
+ * session = 'rattrapage' : seulement les étudiants convoqués.
  */
-async function saveNotes(user, entries, { dryRun = false } = {}) {
-  if (!Array.isArray(entries) || entries.length === 0) throw bad('Aucune note à enregistrer');
-  if (entries.length > 5000) throw bad('Trop de lignes (5000 maximum)');
-  const modIds = [...new Set(entries.map((e) => Number(e.module_id)))].filter(Number.isInteger);
-  const etuIds = [...new Set(entries.map((e) => Number(e.etudiant_id)))].filter(Number.isInteger);
-  const mods = modIds.length ? await query('SELECT * FROM modules WHERE id IN (?)', [modIds]) : [];
-  const etus = etuIds.length ? await query('SELECT id FROM etudiants WHERE id IN (?)', [etuIds]) : [];
-  const modMap = new Map(mods.map((m) => [m.id, m]));
-  const etuSet = new Set(etus.map((e) => e.id));
+async function grille(user, moduleId, { groupe, session } = {}) {
+  const m = await chargerModule(user, moduleId);
+  const { sem, ues } = await chargerSemestre(m.semestre_id);
+  const notes = await notesParEtudiant(m.semestre_id);
+  let etudiants = await query(
+    `SELECT id, matricule, nom, prenom, groupe FROM etudiants
+     WHERE filiere_id = ? AND niveau = ? AND (? IS NULL OR groupe = ?) ORDER BY nom, prenom`,
+    [m.filiere_id, m.niveau, groupe || null, groupe || null]);
+  const dispenses = await dispensesParAnnee(sem);
+  for (const e of etudiants) {
+    const toutes = notes[e.id] || {};
+    e.notes = toutes[m.id] || {};
+    e.moyenne = engine.calculerSemestre(sem, ues, toutes).ues.flatMap((u) => u.modules).find((x) => x.id === m.id).moyenne;
+    e.convoque = !dispenses.has(e.id) && engine.modulesRattrapage(sem, ues, toutes).includes(m.id);
+  }
+  if (session === 'rattrapage') etudiants = etudiants.filter((e) => e.convoque);
+  const composantes = session === 'rattrapage' ? ['rattrapage'] : ['cc', 'td', 'tp', 'exam'].filter((c) => m[`poids_${c}`] > 0);
+  return { module: m, composantes, etudiants, stats: engine.statistiques(etudiants.map((e) => e.moyenne), m.seuil) };
+}
 
+/** Contrôle une liste [{ etudiant_id, type, valeur, ligne? }] ; valeur vide = suppression. */
+async function controler(user, moduleId, entrees) {
+  if (!Array.isArray(entrees) || entrees.length === 0) throw bad('Aucune note à enregistrer');
+  if (entrees.length > 5000) throw bad('Trop de lignes (5000 maximum)');
+  const g = await grille(user, moduleId);
+  const m = g.module;
+  if (m.verrouille) throw new HttpError(409, `Le module ${m.code} est verrouillé : demandez le déverrouillage à la scolarité`);
+  const etudiants = new Map(g.etudiants.map((e) => [e.id, e]));
   const erreurs = [];
   const valides = [];
-  entries.forEach((e, i) => {
-    const ligne = e.ligne ?? i + 1;
-    const err = (erreur) => erreurs.push({ ligne, erreur });
-    const m = modMap.get(Number(e.module_id));
-    if (!m) return err('module inconnu');
-    if (user.role === 'enseignant' && m.enseignant_id !== user.id) return err(`le module ${m.code} ne vous est pas attribué`);
-    if (m.verrouille) return err(`le module ${m.code} est verrouillé`);
-    if (!TYPES.includes(e.type)) return err(`type de note invalide (${TYPES.join(', ')})`);
-    if (e.type !== 'rattrapage' && !(m[`poids_${e.type}`] > 0)) return err(`la composante « ${e.type} » n'est pas utilisée par ${m.code}`);
-    if (!etuSet.has(Number(e.etudiant_id))) return err('étudiant inconnu');
-    let valeur = null;
-    if (e.valeur !== null && e.valeur !== undefined && String(e.valeur).trim() !== '') {
-      valeur = Number(String(e.valeur).replace(',', '.'));
-      if (!Number.isFinite(valeur) || valeur < 0 || valeur > 20) return err('la note doit être comprise entre 0 et 20');
-      valeur = Math.round(valeur * 100) / 100;
+  entrees.forEach((n, i) => {
+    const err = (erreur) => erreurs.push({ ligne: n.ligne ?? i + 1, erreur });
+    const e = etudiants.get(Number(n.etudiant_id));
+    if (!e) return err('étudiant non inscrit à ce module');
+    if (n.type === 'rattrapage') {
+      if (!e.convoque && e.notes.rattrapage == null) return err(`${e.matricule} n’est pas convoqué au rattrapage`);
+    } else if (!(m[`poids_${n.type}`] > 0)) {
+      return err(`la composante « ${n.type} » n’est pas utilisée par ${m.code}`);
     }
-    valides.push({ etudiant_id: Number(e.etudiant_id), module_id: m.id, type: e.type, valeur });
+    let valeur = null;
+    const brut = String(n.valeur ?? '').trim().replace(',', '.');
+    if (brut !== '') {
+      valeur = Number(brut);
+      if (!/^\d+(\.\d+)?$/.test(brut) || valeur > 20) return err(`${n.type} : la note doit être comprise entre 0 et 20`);
+      valeur = engine.arrondi(valeur);
+    }
+    valides.push({ etudiant_id: e.id, type: n.type, valeur, avant: e.notes[n.type] ?? null });
   });
-  if (dryRun || valides.length === 0) return { enregistrees: 0, valides: valides.length, erreurs };
+  return { module: m, erreurs, valides };
+}
 
-  const existantes = await query('SELECT etudiant_id, module_id, type, valeur FROM notes WHERE module_id IN (?)', [
-    [...new Set(valides.map((v) => v.module_id))],
-  ]);
-  const avant = new Map(existantes.map((n) => [`${n.etudiant_id}|${n.module_id}|${n.type}`, n.valeur]));
-  const modifications = valides.filter((v) => (avant.get(`${v.etudiant_id}|${v.module_id}|${v.type}`) ?? null) !== v.valeur);
-
-  await withTx(async (conn) => {
-    for (const v of modifications) {
+async function enregistrer(user, moduleId, valides) {
+  const modifs = valides.filter((v) => v.avant !== v.valeur);
+  await withTx(async (c) => {
+    for (const v of modifs) {
       if (v.valeur === null) {
-        await conn.query('DELETE FROM notes WHERE etudiant_id = ? AND module_id = ? AND type = ?', [v.etudiant_id, v.module_id, v.type]);
+        await c.query('DELETE FROM notes WHERE etudiant_id = ? AND module_id = ? AND type = ?', [v.etudiant_id, moduleId, v.type]);
       } else {
-        await conn.query(
+        await c.query(
           `INSERT INTO notes (etudiant_id, module_id, type, valeur, auteur_id) VALUES (?,?,?,?,?)
            ON DUPLICATE KEY UPDATE valeur = VALUES(valeur), auteur_id = VALUES(auteur_id)`,
-          [v.etudiant_id, v.module_id, v.type, v.valeur, user.id]
-        );
+          [v.etudiant_id, moduleId, v.type, v.valeur, user.id]);
       }
     }
   });
-  notesEnregistrees.inc(modifications.length);
-  const parModule = {};
-  for (const v of modifications) {
-    (parModule[v.module_id] ||= []).push({
-      etudiant: v.etudiant_id, type: v.type, avant: avant.get(`${v.etudiant_id}|${v.module_id}|${v.type}`) ?? null, apres: v.valeur,
+  if (modifs.length) {
+    notesEnregistrees.inc(modifs.length);
+    await audit(user, 'saisie_notes', 'modules', moduleId, {
+      total: modifs.length,
+      modifications: modifs.slice(0, 200).map((v) => ({ etudiant: v.etudiant_id, type: v.type, avant: v.avant, apres: v.valeur })),
     });
   }
-  for (const [moduleId, changes] of Object.entries(parModule)) {
-    await audit(user, 'saisie_notes', 'modules', Number(moduleId), { modifications: changes.slice(0, 200), total: changes.length });
-  }
-  return { enregistrees: modifications.length, valides: valides.length, erreurs };
+  return modifs.length;
 }
 
-async function moduleAccessible(user, id) {
-  const [m] = await query(
-    `SELECT m.*, u.code AS ue_code, s.id AS semestre_id, s.filiere_id, s.niveau, s.numero, s.annee, s.publie
-     FROM modules m JOIN ues u ON u.id = m.ue_id JOIN semestres s ON s.id = u.semestre_id WHERE m.id = ?`,
-    [id]
-  );
-  if (!m) throw notFound('Module introuvable');
-  if (user.role === 'enseignant' && m.enseignant_id !== user.id) throw forbidden('Ce module ne vous est pas attribué');
-  return m;
-}
+router.get('/notes', can('notes.voir'), async (req, res) => res.json(await grille(req.user, req.query.module_id, req.query)));
 
-/** Modules sur lesquels l'utilisateur peut intervenir (ses modules s'il est enseignant). */
-router.get('/mes-modules', requireRole(...ROLES.PERSONNEL), async (req, res) => {
-  const enseignant = req.user.role === 'enseignant';
-  res.json(await query(
-    `SELECT m.id, m.code, m.nom, m.verrouille, m.poids_cc, m.poids_td, m.poids_tp, m.poids_exam,
-            s.id AS semestre_id, s.niveau, s.numero, s.annee, s.publie, f.code AS filiere_code
-     FROM modules m JOIN ues u ON u.id = m.ue_id JOIN semestres s ON s.id = u.semestre_id JOIN filieres f ON f.id = s.filiere_id
-     ${enseignant ? 'WHERE m.enseignant_id = ?' : ''} ORDER BY s.annee DESC, s.numero, m.code`,
-    enseignant ? [req.user.id] : []
-  ));
-});
-
-/** Grille de saisie d'un module : étudiants du niveau + notes existantes. */
-router.get('/notes', requireRole(...ROLES.PERSONNEL), async (req, res) => {
-  const m = await moduleAccessible(req.user, req.query.module_id);
-  const etudiants = await query(
-    'SELECT id, matricule, nom, prenom, groupe FROM etudiants WHERE filiere_id = ? AND niveau = ? ORDER BY nom, prenom',
-    [m.filiere_id, m.niveau]
-  );
-  const notes = await query('SELECT etudiant_id, type, valeur FROM notes WHERE module_id = ?', [m.id]);
-  for (const e of etudiants) {
-    e.notes = {};
-    for (const n of notes) if (n.etudiant_id === e.id) e.notes[n.type] = n.valeur;
-  }
-  const composantes = ['cc', 'td', 'tp', 'exam'].filter((c) => m[`poids_${c}`] > 0).concat('rattrapage');
-  res.json({ module: m, composantes, etudiants });
-});
-
-router.put('/notes', requireRole(...SAISIE), async (req, res) => {
+router.put('/notes', can('notes.saisir'), async (req, res) => {
   const { module_id, notes } = req.body || {};
-  await moduleAccessible(req.user, module_id);
-  const r = await saveNotes(req.user, (notes || []).map((n) => ({ ...n, module_id })));
-  res.status(r.enregistrees === 0 && r.erreurs.length ? 422 : 200).json(r);
+  const r = await controler(req.user, module_id, notes);
+  const enregistrees = await enregistrer(req.user, r.module.id, r.valides);
+  res.status(!r.valides.length && r.erreurs.length ? 422 : 200).json({ enregistrees, erreurs: r.erreurs });
 });
 
-/** Import CSV : matricule, module (code), type, valeur. ?apercu=1 = contrôle sans enregistrer. */
-router.post('/notes/import', requireRole(...SAISIE), async (req, res) => {
-  const rows = lireCsv(req.body, ['matricule', 'module', 'type', 'valeur']);
-  const etus = new Map((await query('SELECT id, matricule FROM etudiants')).map((e) => [e.matricule, e.id]));
-  const mods = new Map((await query('SELECT id, code FROM modules')).map((m) => [m.code.toLowerCase(), m.id]));
+/** Modèle Excel prérempli : une ligne par étudiant, une colonne par composante. */
+router.get('/notes/modele', can('notes.saisir'), async (req, res) => {
+  const g = await grille(req.user, req.query.module_id, req.query);
+  const classeur = new ExcelJS.Workbook();
+  const feuille = classeur.addWorksheet('Notes');
+  feuille.columns = ['matricule', 'nom', 'prenom', 'groupe', ...g.composantes].map((c) => ({ header: c, key: c, width: 16 }));
+  for (const e of g.etudiants) feuille.addRow({ ...e, ...e.notes });
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="notes-${g.module.code}.xlsx"`);
+  res.send(Buffer.from(await classeur.xlsx.writeBuffer()));
+});
+
+/**
+ * Import Excel/CSV. ?apercu=1 contrôle sans écrire. Rien n'est enregistré s'il reste une erreur
+ * (note manquante, négative, supérieure à 20, matricule inconnu ou en double).
+ */
+router.post('/notes/import', can('notes.saisir'), async (req, res) => {
+  const { module_id, session } = req.query;
+  const g = await grille(req.user, module_id, { session });
+  const rows = await lireTableau(req.body, ['matricule', ...g.composantes]);
+  const parMatricule = new Map(g.etudiants.map((e) => [e.matricule, e.id]));
+  const vus = new Set();
   const erreurs = [];
-  const entries = [];
-  rows.forEach((r, i) => {
-    const ligne = i + 2;
-    if (!etus.has(r.matricule)) return erreurs.push({ ligne, erreur: `matricule « ${r.matricule} » inconnu` });
-    if (!mods.has(r.module.toLowerCase())) return erreurs.push({ ligne, erreur: `module « ${r.module} » inconnu` });
-    entries.push({ ligne, etudiant_id: etus.get(r.matricule), module_id: mods.get(r.module.toLowerCase()), type: r.type.toLowerCase(), valeur: r.valeur });
-  });
-  const r = entries.length ? await saveNotes(req.user, entries, { dryRun: req.query.apercu === '1' }) : { enregistrees: 0, valides: 0, erreurs: [] };
-  res.json({ apercu: req.query.apercu === '1', enregistrees: r.enregistrees, valides: r.valides, erreurs: [...erreurs, ...r.erreurs].sort((a, b) => a.ligne - b.ligne) });
+  const entrees = [];
+  for (const r of rows) {
+    const err = (erreur) => erreurs.push({ ligne: r.ligne, erreur });
+    const id = parMatricule.get(r.matricule);
+    if (!id) { err(`matricule « ${r.matricule} » inconnu ou non concerné`); continue; }
+    if (vus.has(id)) { err(`matricule « ${r.matricule} » en double`); continue; }
+    vus.add(id);
+    for (const type of g.composantes) {
+      if (String(r[type] ?? '').trim() === '') err(`${type} : note manquante`);
+      else entrees.push({ ligne: r.ligne, etudiant_id: id, type, valeur: r[type] });
+    }
+  }
+  const c = entrees.length ? await controler(req.user, module_id, entrees) : { erreurs: [], valides: [] };
+  const toutes = [...erreurs, ...c.erreurs].sort((a, b) => a.ligne - b.ligne);
+  const apercu = req.query.apercu === '1';
+  const enregistrees = !apercu && !toutes.length ? await enregistrer(req.user, g.module.id, c.valides) : 0;
+  res.status(!apercu && toutes.length ? 422 : 200).json({ apercu, valides: c.valides.length, enregistrees, erreurs: toutes });
 });
 
 module.exports = router;
