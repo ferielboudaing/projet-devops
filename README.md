@@ -54,7 +54,7 @@ cd projet-devops
 ### 2. Lancer l'application
 
 ```bash
-docker compose -f docker-compose.demo.yml up -d --build
+docker-compose -f docker-compose.demo.yml up -d --build
 ```
 
 ### 3. Accéder à l'application
@@ -83,7 +83,8 @@ Mot de passe identique pour tous les comptes : **Demo2026nova**
 Pour arrêter et supprimer les conteneurs ainsi que les données de démonstration :
 
 ```bash
-docker compose -f docker-compose.demo.yml down -v
+docker-compose -f docker-compose.demo.yml down -v
+
 ```
 
 **Remarque :** cette commande supprime également les volumes associés, donc les données de la base de démonstration.
